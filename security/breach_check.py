@@ -1,6 +1,7 @@
 """Privacy-preserving breach checking for LockByte."""
 
 import hashlib
+import urllib.parse
 import requests
 from typing import List, Optional, Dict, Tuple
 
@@ -45,9 +46,12 @@ class BreachChecker:
             if response.status_code == 200:
                 # Parse response and look for our suffix
                 for line in response.text.splitlines():
-                    hash_suffix, count = line.split(':')
-                    if hash_suffix == suffix:
-                        return True, int(count)
+                    line = line.strip()
+                    if ':' not in line:
+                        continue
+                    hash_suffix, count = line.split(':', 1)
+                    if hash_suffix.strip().upper() == suffix:
+                        return True, int(count.strip())
 
                 # Not found in the list
                 return False, None
@@ -80,8 +84,9 @@ class BreachChecker:
             Tuple of (is_exposed, list_of_breach_names)
         """
         try:
+            encoded_email = urllib.parse.quote(email.strip(), safe='')
             response = requests.get(
-                f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}",
+                f"https://haveibeenpwned.com/api/v3/breachedaccount/{encoded_email}",
                 timeout=cls.TIMEOUT,
                 headers={'User-Agent': 'LockByte/1.0'}
             )

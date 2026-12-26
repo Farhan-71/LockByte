@@ -95,7 +95,12 @@ All dependencies are listed in `requirements.txt`:
 
 ## 🚀 Usage
 
-### First Run
+### Desktop GUI (PySide6 + QWebEngineView)
+```bash
+python run_gui.py
+```
+
+### CLI Entry Point
 ```bash
 python -m app.main
 ```
@@ -208,17 +213,20 @@ LockByte showcases:
 
 ## 🔄 Development Roadmap
 
-### Phase 1 (Current) - Core Security
+### Phase 1 (Completed) - Core Security & Desktop App
 - ✓ Cryptographic foundation (Argon2id, AES-256-GCM)
-- ✓ Secure vault with master password authentication
-- ✓ Password analysis and generation
-- ✓ Security auditing dashboard
+- ✓ Secure vault with master password authentication & Windows Hello biometrics (DPAPI)
+- ✓ Password & passphrase analysis and generation
+- ✓ Security auditing engine with deduplicated HIBP k-anonymity breach checks
+- ✓ TOTP/2FA secret generation, verification, and live code bridge
+- ✓ Encrypted JSON backup export/import (Argon2id + AES-256-GCM) and CSV/JSON import/export
+- ✓ PySide6 desktop GUI (`QWebEngineView` + `QWebChannel` `VaultBridge`)
+- ✓ Unit test suites for `crypto/`, `vault/`, and `security/`
 
-### Phase 2 (Next) - Enhanced Features
-- [ ] TOTP/2FA support with QR code generation
-- [ ] Advanced password analysis with zxcvbn
-- [ ] Encrypted backup and import/export
-- [ ] Secure notes with rich text support
+### Phase 2 (Next) - Frontend & Packaging Polish
+- [ ] Wire edit/delete, live TOTP, and encrypted backup dialogs into the React UI
+- [ ] Configurable inactivity auto-lock timer in the desktop shell
+- [ ] Automated standalone build / installer pipeline
 
 ### Phase 3 (Future) - Platform Expansion
 - [ ] Browser extension for autofill

@@ -38,4 +38,6 @@ LockByte Password Manager Design/dist/
 
 # Project Artifacts & Scratch files
 .artifacts/
- scratch/
+scratch/
+brag-output/
+brag-output.zip

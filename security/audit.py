@@ -76,16 +76,20 @@ class SecurityAuditEngine:
         missing_2fa = 0
         exposed = 0
 
-        # Check for password reuse
+        # Check for password reuse (mapped by SHA-256 digest to avoid storing plaintext as keys)
         reuse_map = self._find_reused_passwords(credentials)
 
         for cred in credentials:
+            pwd_digest = self._password_digest(cred.password)
+            matching_entries = reuse_map.get(pwd_digest, [])
+            reuse_count = len(matching_entries) if len(matching_entries) > 1 else 0
+
             # Analyze password
             analysis = PasswordStrengthAnalyzer.analyze(
                 cred.password,
                 password_id=cred.id,
                 check_reuse=True,
-                reuse_count=reuse_map.get(cred.password, 0)
+                reuse_count=reuse_count
             )
 
             # Check for weak passwords
@@ -108,7 +112,7 @@ class SecurityAuditEngine:
                 ))
 
             # Check for reused passwords
-            if cred.password in reuse_map and reuse_map[cred.password] > 1:
+            if reuse_count > 1:
                 reused_passwords += 1
                 findings.append(AuditFinding(
                     finding_type='reused_password',
@@ -116,17 +120,23 @@ class SecurityAuditEngine:
                     website=cred.website,
                     username=cred.username,
                     severity='critical',
-                    description=f"Password is reused {reuse_map[cred.password]} times",
+                    description=f"Password is reused {reuse_count} times",
                     recommendation='Use unique passwords for each account',
                     details={
-                        'reuse_count': reuse_map[cred.password],
-                        'other_sites': [c['website'] for c in reuse_map[cred.password] if c['credential_id'] != cred.id]
+                        'reuse_count': reuse_count,
+                        'other_sites': [c['website'] for c in matching_entries if c['credential_id'] != cred.id]
                     }
                 ))
 
             # Check for old passwords
-            if cred.password_changed_date:
-                age_days = (datetime.utcnow() - cred.password_changed_date).days
+            changed_date = cred.password_changed_date
+            if isinstance(changed_date, str):
+                try:
+                    changed_date = datetime.fromisoformat(changed_date)
+                except ValueError:
+                    changed_date = None
+            if changed_date:
+                age_days = (datetime.utcnow() - changed_date).days
                 if age_days >= self.VERY_OLD_PASSWORD_THRESHOLD:
                     old_passwords += 1
                     findings.append(AuditFinding(
@@ -205,21 +215,30 @@ class SecurityAuditEngine:
             issues=[f.to_dict() for f in findings]
         )
 
-    def _find_reused_passwords(self, credentials: List) -> Dict[str, int]:
-        """Count password reuse across credentials.
+    @staticmethod
+    def _password_digest(password: str) -> str:
+        """Compute SHA-256 digest of a password for in-memory reuse grouping."""
+        import hashlib
+        return hashlib.sha256(password.encode('utf-8')).hexdigest()
+
+    def _find_reused_passwords(self, credentials: List) -> Dict[str, List[Dict[str, str]]]:
+        """Group credentials by password digest to detect reuse without storing plaintext keys.
 
         Args:
             credentials: List of credentials
 
         Returns:
-            Dictionary mapping password to usage count
+            Dictionary mapping SHA-256 password digest to list of credential metadata dicts
         """
-        password_counts = {}
+        password_groups: Dict[str, List[Dict[str, str]]] = {}
         for cred in credentials:
-            # Use hash to avoid storing plain passwords
-            password_hash = hash(cred.password)
-            password_counts[password_hash] = password_counts.get(password_hash, 0) + 1
-        return password_counts
+            digest = self._password_digest(cred.password)
+            password_groups.setdefault(digest, []).append({
+                'credential_id': cred.id,
+                'website': cred.website,
+                'username': cred.username
+            })
+        return {k: v for k, v in password_groups.items() if len(v) >= self.reuse_threshold}
 
     def _calculate_score(self, total: int, weak: int, reused: int,
                         missing_2fa: int, old: int, exposed: int) -> int:
@@ -298,11 +317,10 @@ class SecurityAuditEngine:
             })
 
         if result.missing_2fa > 0:
-            # Only report for important accounts
             actions.append({
                 'priority': 'medium',
-                'action': 'Enable 2FA on important accounts',
-                'reason': f'{result.missing_2fa} important accounts lack 2FA',
+                'action': 'Enable 2FA on accounts',
+                'reason': f'{result.missing_2fa} accounts lack 2FA',
                 'impact': 'Medium - significantly improves account security'
             })
 

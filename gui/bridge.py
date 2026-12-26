@@ -1,6 +1,7 @@
 """Python-to-JavaScript bridge for QWebChannel in LockByte."""
 
 import json
+import secrets
 import sys
 from pathlib import Path
 from typing import Optional
@@ -8,11 +9,14 @@ from PySide6.QtCore import QObject, Slot
 
 # Ensure backend imports work
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from crypto.kdf import derive_key_simple
+from vault.export_import import VaultIO
 from vault.repository import VaultRepository
 from security.password_generator import PasswordGenerator
 from security.audit import SecurityAuditEngine
 from security.breach_check import PrivacyAwareBreachCheck
 from security.biometrics import BiometricAuthManager
+from security.totp import TOTPGenerator
 
 
 class VaultBridge(QObject):
@@ -73,9 +77,9 @@ class VaultBridge(QObject):
                 initial = c.website[0].upper() if c.website else "?"
                 domain = c.url if c.url else (c.website.lower() + ".com" if "." not in c.website else c.website.lower())
 
-                # Assign a background color based on name hash
+                # Assign a deterministic background color based on website name
                 colors = ["#E2E2D2", "#C51F5D", "#7F93A8", "#9A5770", "#A9B5C0"]
-                color = colors[abs(hash(c.website)) % len(colors)]
+                color = colors[sum(ord(ch) for ch in c.website) % len(colors)]
 
                 res.append({
                     "id": c.id,
@@ -118,6 +122,48 @@ class VaultBridge(QObject):
         except Exception as e:
             return json.dumps({"success": False, "error": str(e)})
 
+    @Slot(str, result=str)
+    def update_credential(self, json_data: str) -> str:
+        """Update an existing credential in the vault."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+
+        try:
+            data = json.loads(json_data)
+            cred_id = data.get("id", "")
+            if not cred_id:
+                return json.dumps({"success": False, "error": "Missing credential id"})
+
+            updated = self.vault.update_credential(
+                credential_id=cred_id,
+                website=data.get("website"),
+                username=data.get("username"),
+                password=data.get("password"),
+                email=data.get("email"),
+                url=data.get("url"),
+                category=data.get("category"),
+                notes=data.get("notes"),
+                totp_secret=data.get("totpSecret") if "totpSecret" in data else None,
+                update_totp=("totpSecret" in data),
+            )
+            if not updated:
+                return json.dumps({"success": False, "error": "Credential not found"})
+            return json.dumps({"success": True, "id": updated.id})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(str, result=str)
+    def delete_credential(self, credential_id: str) -> str:
+        """Delete a credential from the vault."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+
+        try:
+            self.vault.delete_credential(credential_id)
+            return json.dumps({"success": True})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
     @Slot(result=str)
     def get_notes(self) -> str:
         """Get all secure notes."""
@@ -156,6 +202,99 @@ class VaultBridge(QObject):
         except Exception as e:
             return json.dumps({"success": False, "error": str(e)})
 
+    @Slot(str, result=str)
+    def update_note(self, json_data: str) -> str:
+        """Update an existing secure note."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+
+        try:
+            data = json.loads(json_data)
+            note_id = data.get("id", "")
+            if not note_id:
+                return json.dumps({"success": False, "error": "Missing note id"})
+            updated = self.vault.update_secure_note(
+                note_id=note_id,
+                title=data.get("title"),
+                content=data.get("content"),
+                category=data.get("category"),
+            )
+            if not updated:
+                return json.dumps({"success": False, "error": "Note not found"})
+            return json.dumps({"success": True, "id": updated.id})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(str, result=str)
+    def delete_note(self, note_id: str) -> str:
+        """Delete a secure note."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+
+        try:
+            self.vault.delete_secure_note(note_id)
+            return json.dumps({"success": True})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(str, result=str)
+    def get_totp_code(self, secret: str) -> str:
+        """Generate a live TOTP code and remaining seconds for a base32 secret."""
+        try:
+            gen = TOTPGenerator()
+            return json.dumps({
+                "success": True,
+                "code": gen.generate(secret),
+                "remaining": gen.get_remaining_time(),
+            })
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(int, str, bool, bool, bool, result=str)
+    def generate_passphrase(
+        self, word_count: int, separator: str, capitalize: bool, include_number: bool, include_symbol: bool
+    ) -> str:
+        """Generate a memorable passphrase using Python CSPRNG."""
+        try:
+            phrase = PasswordGenerator.generate_passphrase(
+                word_count=word_count,
+                separator=separator or "-",
+                capitalize=capitalize,
+                include_number=include_number,
+                include_symbol=include_symbol,
+            )
+            strength = PasswordGenerator.estimate_strength(phrase)
+            return json.dumps({
+                "success": True,
+                "password": phrase,
+                "strength": strength["strength"],
+                "entropy": strength["entropy"],
+            })
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(str, str, result=str)
+    def export_encrypted_vault(self, file_path: str, backup_password: str) -> str:
+        """Export the vault to an encrypted JSON backup file."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+        try:
+            ok = VaultIO(self.vault).export_encrypted_json(file_path, backup_password)
+            return json.dumps({"success": ok})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    @Slot(str, str, result=str)
+    def import_encrypted_vault(self, file_path: str, backup_password: str) -> str:
+        """Import credentials and notes from an encrypted JSON backup file."""
+        if not self.vault or not self.vault.is_unlocked():
+            return json.dumps({"success": False, "error": "Vault is locked"})
+        try:
+            creds, notes = VaultIO(self.vault).import_encrypted_json(file_path, backup_password)
+            return json.dumps({"success": True, "credentials": creds, "notes": notes})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
     @Slot(int, bool, bool, bool, bool, result=str)
     def generate_password(self, length: int, upper: bool, lower: bool, digits: bool, symbols: bool) -> str:
         """Generate a password using Python CSPRNG."""
@@ -186,14 +325,17 @@ class VaultBridge(QObject):
         try:
             creds = self.vault.list_credentials()
 
-            # Breach check
+            # Breach check (deduplicated by unique password to reduce network requests)
             exposed = set()
             breach_checker = PrivacyAwareBreachCheck()
+            unique_passwords = {}
             for c in creds:
+                unique_passwords.setdefault(c.password, []).append(c.id)
+            for pwd, cred_ids in unique_passwords.items():
                 try:
-                    is_exposed, _ = breach_checker.checker.check_password(c.password)
+                    is_exposed, _ = breach_checker.checker.check_password(pwd)
                     if is_exposed:
-                        exposed.add(c.id)
+                        exposed.update(cred_ids)
                 except Exception:
                     pass
 
@@ -300,12 +442,13 @@ class VaultBridge(QObject):
             if not self.vault or not self.vault.is_unlocked():
                 return json.dumps({"success": False, "error": "Vault is locked"})
 
-            # Validate password against current vault metadata
+            # Validate password against current vault metadata without mutating key_manager state
             metadata = self.vault._get_metadata()
             if metadata:
                 old_salt = bytes.fromhex(metadata.salt)
                 old_verify = bytes.fromhex(metadata.verification_key)
-                if not self.vault.key_manager.unlock(master_password, old_salt, old_verify):
+                verify_derived = derive_key_simple(master_password + "_verify", old_salt)
+                if not secrets.compare_digest(verify_derived, old_verify):
                     return json.dumps({"success": False, "error": "Incorrect master password"})
 
             bio = BiometricAuthManager()

@@ -1,32 +1,33 @@
-# LockByte GUI Execution Breakdown
+# LockByte Execution Breakdown
 
-This document breaks down the development of the PySide6 Desktop Interface and Export/Import tools into sequential, manageable tasks.
+Tracks development progress for LockByte's PySide6 Desktop Interface, Windows Hello biometrics, and backend hardening.
 
 ## Stage 1: GUI Scaffolding & Setup
-- [ ] Initialize `/gui` directory structure.
-- [ ] Create the main PySide6 `QApplication` entry point (`gui/app.py`).
-- [ ] Build the base `MainWindow` layout (Left Sidebar + Main Content Area).
-- [ ] Implement a Dark Mode stylesheet / theme setup.
+- [x] Initialize `/gui` directory structure.
+- [x] Create the main PySide6 `QApplication` entry point (`gui/app.py` and `run_gui.py`).
+- [x] Build the `MainWindow` shell (`QWebEngineView` + `QWebChannel` `VaultBridge`).
+- [x] Implement dark mode theme styling (`gui/styles.py` and React design bundle).
 
 ## Stage 2: Authentication & Vault Unlock
-- [ ] Build the "Welcome/Setup" View for new users (Master Password creation).
-- [ ] Build the "Unlock Vault" View for returning users.
-- [ ] Connect the `KeyManager` and `VaultRepository` to the Unlock UI.
-- [ ] Implement the 15-minute inactivity Auto-Lock timer (`QTimer`).
+- [x] Build vault creation and unlock flows in `VaultBridge`.
+- [x] Integrate Windows Hello & DPAPI biometric unlock (`security/biometrics.py`).
+- [x] Connect `KeyManager` and `VaultRepository` to the Unlock UI.
+- [ ] Wire configurable inactivity auto-lock timer in the desktop shell.
 
 ## Stage 3: Core Vault Management (CRUD)
-- [ ] Build the Credential List View (Table with columns: Website, Username, Category).
-- [ ] Implement search/filtering for the Credential List.
-- [ ] Build the "Credential Detail" Modal (View/Edit password, View TOTP codes).
-- [ ] Implement secure "Copy to Clipboard" with a 30-second auto-clear.
+- [x] Build searchable credential listing and detail views.
+- [x] Implement add, update, and delete slots for credentials and secure notes.
+- [x] Implement secure clipboard auto-clear helper (`SecureClipboard` 30s timer).
+- [x] Expose live TOTP code generation via `VaultBridge.get_totp_code()`.
 
 ## Stage 4: Enhanced Security Features
-- [ ] Build the "Password Generator" View (Sliders for length, toggles for rules).
-- [ ] Build the "Security Audit Dashboard" View (Display overall score, weak passwords, and breach results).
-- [ ] Build the "Secure Notes" tab.
+- [x] Password & passphrase generator (`security/password_generator.py` + bridge slots).
+- [x] Security audit engine with reuse, strength, age, 2FA, and HIBP checks (`security/audit.py`).
+- [x] Secure notes CRUD with encrypted SQLite storage.
+- [x] Expanded unit tests for `crypto/`, `vault/`, and `security/`.
 
 ## Stage 5: Import / Export & Polish
-- [ ] Implement Export logic: Decrypt vault and write to an encrypted JSON/CSV file.
-- [ ] Implement Import logic: Read CSV/JSON, encrypt records, and insert into SQLite.
-- [ ] Build Import/Export UI Modals.
-- [ ] Final UI Polish (Icons, tooltips, responsive resizing).
+- [x] JSON and CSV export/import (`vault/export_import.py`, UTF-8 BOM safe).
+- [x] Encrypted JSON backup export/import (Argon2id + AES-256-GCM).
+- [x] Expose encrypted backup slots in `VaultBridge`.
+- [ ] Wire new bridge slots (edit/delete, encrypted backup UI, live TOTP) into the React frontend.

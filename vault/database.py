@@ -256,7 +256,14 @@ class VaultDatabase:
             cursor.execute("SELECT * FROM credentials ORDER BY updated_at DESC")
 
         rows = cursor.fetchall()
-        return [dict(row) for row in rows]
+        results = []
+        for row in rows:
+            item = dict(row)
+            item['tags'] = json.loads(item['tags']) if item.get('tags') else []
+            item['is_favorite'] = bool(item.get('is_favorite', 0))
+            item['has_2fa'] = bool(item.get('has_2fa', 0))
+            results.append(item)
+        return results
 
     def delete_credential(self, credential_id: str):
         """Delete a credential."""
@@ -314,7 +321,12 @@ class VaultDatabase:
 
         cursor.execute("SELECT * FROM secure_notes ORDER BY updated_at DESC")
         rows = cursor.fetchall()
-        return [dict(row) for row in rows]
+        results = []
+        for row in rows:
+            item = dict(row)
+            item['tags'] = json.loads(item['tags']) if item.get('tags') else []
+            results.append(item)
+        return results
 
     def delete_secure_note(self, note_id: str):
         """Delete a secure note."""

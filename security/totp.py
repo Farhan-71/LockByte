@@ -12,7 +12,7 @@ from typing import Optional, Tuple
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from crypto.secure_random import secure_random_bytes
+from crypto.secure_random import generate_totp_secret
 
 
 class TOTPGenerator:
@@ -121,17 +121,17 @@ class TOTPGenerator:
         """Decode a base32 secret.
 
         Args:
-            secret: Base32-encoded secret (may have padding removed)
+            secret: Base32-encoded secret (may contain spaces or missing padding)
 
         Returns:
             Decoded bytes
         """
-        # Add padding if necessary
-        padding_needed = 8 - (len(secret) % 8)
+        normalized = "".join(secret.split()).upper()
+        padding_needed = 8 - (len(normalized) % 8)
         if padding_needed != 8:
-            secret += '=' * padding_needed
+            normalized += '=' * padding_needed
 
-        return base64.b32decode(secret.upper())
+        return base64.b32decode(normalized)
 
     def _generate_code(self, secret: bytes, counter: int) -> str:
         """Generate a TOTP code from secret and counter.
@@ -183,9 +183,9 @@ class TOTPManager:
             length: Secret length in bytes (default 20)
 
         Returns:
-            Base32-encoded secret
+            Base32-encoded secret string
         """
-        return secure_random_bytes(length)
+        return generate_totp_secret(length)
 
     def create_totp_entry(self, website: str, secret: str, account: str) -> dict:
         """Create a TOTP entry for storage.

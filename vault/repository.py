@@ -1,5 +1,6 @@
 """Vault repository - high-level interface for vault operations."""
 
+import logging
 import sys
 from pathlib import Path
 from typing import Optional, List, Tuple
@@ -11,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from vault.models import Credential, SecureNote, VaultMetadata, CredentialCategory
 from vault.database import VaultDatabase
 from crypto.key_management import KeyManager, VaultKey
+
+logger = logging.getLogger(__name__)
 
 
 class VaultRepository:
@@ -36,11 +39,8 @@ class VaultRepository:
         Returns:
             Tuple of (metadata, vault_key)
         """
-        # Create key
-        key, salt, params = self.key_manager.create_vault(master_password)
-
-        # Create verification key
-        verify_key, _, _ = self.key_manager.create_vault(master_password + "_verify")
+        # Create vault key and verification key in a single call
+        verify_key, salt, params = self.key_manager.create_vault(master_password)
 
         # Create metadata
         metadata = VaultMetadata(
@@ -48,7 +48,7 @@ class VaultRepository:
             version=1,
             kdf_params=params,
             salt=salt.hex(),
-            verification_key=key.hex()
+            verification_key=verify_key.hex()
         )
 
         # Save metadata
@@ -164,9 +164,31 @@ class VaultRepository:
 
         return True
 
+    @staticmethod
+    def _parse_category(category: str) -> CredentialCategory:
+        """Safely parse a category string, defaulting to OTHER."""
+        if isinstance(category, CredentialCategory):
+            return category
+        try:
+            return CredentialCategory(str(category).strip().lower())
+        except ValueError:
+            return CredentialCategory.OTHER
+
+    @staticmethod
+    def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+        """Safely parse an ISO datetime string."""
+        if not value:
+            return None
+        if isinstance(value, datetime):
+            return value
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+
     def add_credential(self, website: str, username: str, password: str,
                       email: str = "", url: str = "", category: str = "other",
-                      notes: str = "", totp_secret: str = None) -> Credential:
+                      notes: str = "", totp_secret: Optional[str] = None) -> Credential:
         """Add a new credential to the vault.
 
         Args:
@@ -191,8 +213,9 @@ class VaultRepository:
             password=password,
             email=email,
             url=url,
-            category=CredentialCategory(category),
+            category=self._parse_category(category),
             notes=notes,
+            password_changed_date=datetime.utcnow(),
             has_2fa=bool(totp_secret),
             totp_secret=totp_secret
         )
@@ -249,11 +272,11 @@ class VaultRepository:
             email=data['email'],
             password=password,
             url=data['url'],
-            category=CredentialCategory(data['category']),
+            category=self._parse_category(data['category']),
             tags=data['tags'],
             notes=notes,
             is_favorite=data['is_favorite'],
-            password_changed_date=data['password_changed_date'],
+            password_changed_date=self._parse_datetime(data.get('password_changed_date')),
             created_at=datetime.fromisoformat(data['created_at']),
             updated_at=datetime.fromisoformat(data['updated_at']),
             has_2fa=data['has_2fa'],
@@ -295,10 +318,11 @@ class VaultRepository:
                     email=data['email'],
                     password=password,
                     url=data['url'],
-                    category=CredentialCategory(data['category']),
+                    category=self._parse_category(data['category']),
                     tags=data['tags'],
                     notes=notes,
                     is_favorite=data['is_favorite'],
+                    password_changed_date=self._parse_datetime(data.get('password_changed_date')),
                     created_at=datetime.fromisoformat(data['created_at']),
                     updated_at=datetime.fromisoformat(data['updated_at']),
                     has_2fa=data['has_2fa'],
@@ -306,10 +330,67 @@ class VaultRepository:
                 )
                 credentials.append(credential)
             except Exception as e:
-                print(f"Error decrypting credential {data['id']}: {e}")
+                logger.warning("Failed to decrypt credential %s: %s", data['id'], e.__class__.__name__)
                 continue
 
         return credentials
+
+    def update_credential(
+        self,
+        credential_id: str,
+        website: Optional[str] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+        email: Optional[str] = None,
+        url: Optional[str] = None,
+        category: Optional[str] = None,
+        notes: Optional[str] = None,
+        totp_secret: Optional[str] = None,
+        is_favorite: Optional[bool] = None,
+        update_totp: bool = False,
+    ) -> Optional[Credential]:
+        """Update an existing credential and re-encrypt changed fields."""
+        self._require_unlocked()
+
+        credential = self.get_credential(credential_id)
+        if not credential:
+            return None
+
+        if website is not None:
+            credential.website = website
+        if username is not None:
+            credential.username = username
+        if email is not None:
+            credential.email = email
+        if url is not None:
+            credential.url = url
+        if category is not None:
+            credential.category = self._parse_category(category)
+        if notes is not None:
+            credential.notes = notes
+        if is_favorite is not None:
+            credential.is_favorite = is_favorite
+        if password is not None and password != credential.password:
+            credential.password = password
+            credential.password_changed_date = datetime.utcnow()
+        if update_totp:
+            credential.totp_secret = totp_secret or None
+            credential.has_2fa = bool(credential.totp_secret)
+
+        credential.updated_at = datetime.utcnow()
+
+        key = self.key_manager.current_key
+        encrypted_password = key.encrypt(credential.password.encode('utf-8'))
+        encrypted_notes = key.encrypt(credential.notes.encode('utf-8')) if credential.notes else None
+        encrypted_totp = key.encrypt(credential.totp_secret.encode('utf-8')) if credential.totp_secret else None
+
+        self.db.save_credential(credential, encrypted_password, encrypted_notes, encrypted_totp)
+        self.db.log_audit_event('credential_updated', {
+            'credential_id': credential.id,
+            'website': credential.website,
+            'has_2fa': credential.has_2fa,
+        })
+        return credential
 
     def add_totp_to_credential(self, credential_id: str, totp_secret: str) -> Optional[Credential]:
         """Attach a 2FA TOTP secret to an existing credential.
@@ -453,15 +534,49 @@ class VaultRepository:
                 )
                 notes.append(note)
             except Exception as e:
-                print(f"Error decrypting note {data['id']}: {e}")
+                logger.warning("Failed to decrypt note %s: %s", data['id'], e.__class__.__name__)
                 continue
 
         return notes
+
+    def update_secure_note(
+        self,
+        note_id: str,
+        title: Optional[str] = None,
+        content: Optional[str] = None,
+        category: Optional[str] = None,
+    ) -> Optional[SecureNote]:
+        """Update an existing secure note and re-encrypt its content."""
+        self._require_unlocked()
+
+        note = self.get_secure_note(note_id)
+        if not note:
+            return None
+
+        if title is not None:
+            note.title = title
+        if content is not None:
+            note.content = content
+        if category is not None:
+            note.category = category
+        note.updated_at = datetime.utcnow()
+
+        key = self.key_manager.current_key
+        encrypted_content = key.encrypt(note.content.encode('utf-8'))
+        self.db.save_secure_note(note, encrypted_content)
+        self.db.log_audit_event('note_updated', {
+            'note_id': note.id,
+            'title': note.title,
+        })
+        return note
 
     def delete_secure_note(self, note_id: str):
         """Delete a secure note."""
         self._require_unlocked()
         self.db.delete_secure_note(note_id)
+        self.db.log_audit_event('note_deleted', {
+            'note_id': note_id,
+        })
 
     def get_vault_stats(self) -> dict:
         """Get vault statistics."""

@@ -266,12 +266,10 @@ class AuditView(QWidget):
         self.score_ring.score = result.overall_score
         self.score_ring.update()
 
-        # Update metrics
+        # Update score title
         score_color = "#FF5252" if result.overall_score < 50 else ("#FFC107" if result.overall_score < 80 else "#4CAF50")
-
-        # Access the child labels inside the frames
-        self.lbl_score.findChild(QLabel, "Value").setText(f"{result.overall_score}/100")
-        self.lbl_score.findChild(QLabel, "Value").setStyleSheet(f"font-size: 24px; font-weight: bold; border: none; color: {score_color};")
+        self.lbl_score_title.setText(f"Score: {result.overall_score}/100")
+        self.lbl_score_title.setStyleSheet(f"font-size: 21px; font-weight: 600; margin-top: 2px; margin-bottom: 9px; color: {score_color};")
 
         self.lbl_weak.findChild(QLabel, "Value").setText(str(result.weak_passwords))
         self.lbl_reused.findChild(QLabel, "Value").setText(str(result.reused_passwords))

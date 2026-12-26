@@ -16,8 +16,8 @@ try:
 except ImportError:
     WINRT_AVAILABLE = False
 
-# Windows DPAPI Setup
-crypt32 = ctypes.windll.crypt32
+# Windows DPAPI Setup (guarded for cross-platform imports)
+crypt32 = ctypes.windll.crypt32 if hasattr(ctypes, "windll") else None
 
 class DATA_BLOB(ctypes.Structure):
     _fields_ = [
@@ -27,6 +27,8 @@ class DATA_BLOB(ctypes.Structure):
 
 def _dpapi_encrypt(data: bytes) -> bytes:
     """Encrypt data using Windows DPAPI."""
+    if crypt32 is None:
+        raise RuntimeError("DPAPI is only available on Windows")
     in_blob = DATA_BLOB(len(data), ctypes.cast(data, ctypes.POINTER(ctypes.c_byte)))
     out_blob = DATA_BLOB()
     if crypt32.CryptProtectData(ctypes.byref(in_blob), "LockByteBiometricKey", None, None, None, 0, ctypes.byref(out_blob)):
@@ -37,6 +39,8 @@ def _dpapi_encrypt(data: bytes) -> bytes:
 
 def _dpapi_decrypt(data: bytes) -> bytes:
     """Decrypt data using Windows DPAPI."""
+    if crypt32 is None:
+        raise RuntimeError("DPAPI is only available on Windows")
     in_blob = DATA_BLOB(len(data), ctypes.cast(data, ctypes.POINTER(ctypes.c_byte)))
     out_blob = DATA_BLOB()
     if crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)):
